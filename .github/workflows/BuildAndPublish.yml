@@ -1,0 +1,161 @@
+name: Build and Publish
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'src/**'
+      - 'buildSrc/**'
+      - 'patches/**'
+      - 'projects/**'
+      - 'build.gradle'
+      - 'gradle.properties'
+      - 'settings.gradle'
+      - 'script/**'
+      - 'mmcpack-template/**'
+      - '.github/workflows/BuildAndPublish.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'buildSrc/**'
+      - 'patches/**'
+      - 'projects/**'
+      - 'build.gradle'
+      - 'gradle.properties'
+      - 'settings.gradle'
+      - 'script/**'
+      - 'mmcpack-template/**'
+      - '.github/workflows/BuildAndPublish.yml'
+  workflow_dispatch:
+
+run-name: "${{ github.event_name == 'pull_request' && format('PR #{0}: build only', github.event.pull_request.number) || format('{0}#{1}: {2}', github.ref_name, github.run_number, github.event.head_commit.message || github.event_name) }}"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build and Publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-tags: true
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Fix Gradle permission
+        run: chmod +x ./gradlew
+
+      - name: Setup Forge env
+        run: ./gradlew setup -Prelease
+
+      - name: Stop Gradle daemon
+        run: ./gradlew --stop
+
+      - name: Build Jars
+        run: ./gradlew build -Prelease
+
+      - name: Get version
+        id: version
+        run: |
+          VER=$(cat version.txt)
+          echo "CLEANROOM_VERSION=$VER" >> "$GITHUB_ENV"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $VER"
+
+      - name: Upload Universal Jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: cleanroom-${{ env.CLEANROOM_VERSION }}-universal
+          path: projects/cleanroom/build/libs/*-universal.jar
+          archive: false
+
+      - name: Upload Installer Jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: cleanroom-${{ env.CLEANROOM_VERSION }}-installer
+          path: projects/cleanroom/build/libs/*-installer.jar
+          archive: false
+
+      - name: Upload Unified Jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: unified-${{ env.CLEANROOM_VERSION }}
+          path: projects/unified/build/libs/*.jar
+          archive: false
+          if-no-files-found: ignore
+
+      - name: Upload MMC pack zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: cleanroom-${{ env.CLEANROOM_VERSION }}-mmc
+          path: projects/cleanroom/build/libs/*.zip
+          archive: false
+
+      # Publish to GitHub Releases on push and manual runs only (not PRs).
+      # Release tag/name = version from version.txt so MMC URLs resolve:
+      #   https://github.com/x64whoami/LGPL-Cleanroom/releases/download/<ver>/cleanroom-<ver>-universal.jar
+      - name: Prepare release assets
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          VER="${{ env.CLEANROOM_VERSION }}"
+
+          # Normalize universal jar to the exact name MMC expects
+          UNI=$(ls projects/cleanroom/build/libs/*-universal.jar | head -n1)
+          cp "$UNI" "release-assets/cleanroom-${VER}-universal.jar"
+
+          # Installer (keep classifier in name)
+          if ls projects/cleanroom/build/libs/*-installer.jar 1>/dev/null 2>&1; then
+            INST=$(ls projects/cleanroom/build/libs/*-installer.jar | head -n1)
+            cp "$INST" "release-assets/cleanroom-${VER}-installer.jar"
+          fi
+
+          # MMC pack zip
+          if ls projects/cleanroom/build/libs/*.zip 1>/dev/null 2>&1; then
+            ZIP=$(ls projects/cleanroom/build/libs/*.zip | head -n1)
+            cp "$ZIP" "release-assets/cleanroom-${VER}.zip"
+          fi
+
+          # Any other cleanroom jars except userdev noise
+          for f in projects/cleanroom/build/libs/*.jar; do
+            base=$(basename "$f")
+            case "$base" in
+              *userdev*) continue ;;
+              *-universal.jar|*-installer.jar) continue ;;
+              *) cp "$f" "release-assets/$base" ;;
+            esac
+          done
+
+          ls -la release-assets
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
+        uses: ncipollo/release-action@v1
+        with:
+          tag: ${{ env.CLEANROOM_VERSION }}
+          name: ${{ env.CLEANROOM_VERSION }}
+          artifacts: release-assets/*
+          makeLatest: true
+          allowUpdates: true
+          replacesArtifacts: true
+          omitBodyDuringUpdate: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+          body: |
+            Automated build from `${{ github.ref_name }}` (run #${{ github.run_number }}).
+
+            **MMC / Prism** should download:
+            `cleanroom-${{ env.CLEANROOM_VERSION }}-universal.jar` from this release.
