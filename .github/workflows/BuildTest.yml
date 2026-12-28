@@ -59,6 +59,7 @@ jobs:
           echo "CLEANROOM_VERSION=$VER" >> "$GITHUB_ENV"
           echo "Resolved version: $VER"
 
+      # Must succeed before publish. Do NOT use archive:false with multiple files.
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -67,7 +68,6 @@ jobs:
             projects/cleanroom/build/libs/*-universal.jar
             projects/cleanroom/build/libs/*-installer.jar
             projects/cleanroom/build/libs/*.zip
-          archive: false
 
       - name: Prepare release assets
         run: |
@@ -76,9 +76,9 @@ jobs:
           VER="${CLEANROOM_VERSION}"
 
           UNI=$(ls projects/cleanroom/build/libs/*-universal.jar | head -n1)
-          # Stable names for /releases/latest/download/ (what MMC uses)
+          # Stable name required by MMC:
+          # https://github.com/x64whoami/LGPL-Cleanroom/releases/latest/download/cleanroom-universal.jar
           cp "$UNI" release-assets/cleanroom-universal.jar
-          # Also keep versioned names for humans
           cp "$UNI" "release-assets/cleanroom-${VER}-universal.jar"
 
           if ls projects/cleanroom/build/libs/*-installer.jar 1>/dev/null 2>&1; then
@@ -93,6 +93,7 @@ jobs:
             cp "$ZIP" "release-assets/cleanroom-${VER}.zip"
           fi
 
+          echo "Release assets:"
           ls -la release-assets
 
       - name: Publish GitHub Release
@@ -109,8 +110,8 @@ jobs:
           body: |
             Automated build from `${{ github.ref_name }}` (run #${{ github.run_number }}).
 
-            **MMC / Prism auto URL (always latest):**
+            **MMC URL:**
             https://github.com/x64whoami/LGPL-Cleanroom/releases/latest/download/cleanroom-universal.jar
 
-            **MMC pack zip:**
+            **MMC pack:**
             https://github.com/x64whoami/LGPL-Cleanroom/releases/latest/download/cleanroom-mmc.zip
