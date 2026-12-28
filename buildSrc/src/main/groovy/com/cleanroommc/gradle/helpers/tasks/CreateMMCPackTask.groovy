@@ -79,7 +79,8 @@ abstract class CreateMMCPackTask extends DefaultTask {
                 def parts = libName.split(':')
                 if (parts.length >= 2 && parts[1] == 'cleanroom') {
                     if (isRelease) {
-                        lib.downloads.artifact.url = "https://repo.cleanroommc.com/releases/com/cleanroommc/cleanroom/${version}/cleanroom-${version}-universal.jar"
+                        // Point MMC/Prism at this fork's GitHub Releases, not official Cleanroom maven
+                        lib.downloads.artifact.url = "https://github.com/x64whoami/LGPL-Cleanroom/releases/download/${version}/cleanroom-${version}-universal.jar"
                         forgeLibraries.add(lib)
                     } else {
                         forgeLibraries.add([
