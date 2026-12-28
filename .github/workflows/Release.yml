@@ -6,11 +6,12 @@ on:
       - "*"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,50 +46,30 @@ jobs:
       - name: Stop Gradle daemon again
         run: ./gradlew --stop
 
-      - name: Update CHANGELOG
-        id: changelog
-        uses: requarks/changelog-action@v1
-        with:
-          token: ${{ github.token }}
-          tag: ${{ github.ref_name }}
-          useGitmojis: false
-          includeInvalidCommits: true
-          reverseOrder: true
-          excludeTypes: style,build,docs
-        continue-on-error: true
-
       - name: Prepare release assets
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          VER="${{ env.CLEANROOM_VERSION }}"
+          VER="${CLEANROOM_VERSION}"
 
           UNI=$(ls projects/cleanroom/build/libs/*-universal.jar | head -n1)
+          cp "$UNI" release-assets/cleanroom-universal.jar
           cp "$UNI" "release-assets/cleanroom-${VER}-universal.jar"
 
           if ls projects/cleanroom/build/libs/*-installer.jar 1>/dev/null 2>&1; then
             INST=$(ls projects/cleanroom/build/libs/*-installer.jar | head -n1)
+            cp "$INST" release-assets/cleanroom-installer.jar
             cp "$INST" "release-assets/cleanroom-${VER}-installer.jar"
           fi
 
           if ls projects/cleanroom/build/libs/*.zip 1>/dev/null 2>&1; then
             ZIP=$(ls projects/cleanroom/build/libs/*.zip | head -n1)
+            cp "$ZIP" release-assets/cleanroom-mmc.zip
             cp "$ZIP" "release-assets/cleanroom-${VER}.zip"
           fi
 
-          for f in projects/cleanroom/build/libs/*.jar; do
-            base=$(basename "$f")
-            case "$base" in
-              *userdev*) continue ;;
-              *-universal.jar|*-installer.jar) continue ;;
-              *) cp "$f" "release-assets/$base" ;;
-            esac
-          done
-
           ls -la release-assets
 
-      # Tag for the release page must match version.txt so MMC URLs resolve.
-      # Prefer version.txt; fall back to the pushed git tag name.
       - name: Publish GitHub Release
         uses: ncipollo/release-action@v1
         with:
@@ -98,5 +79,13 @@ jobs:
           makeLatest: true
           allowUpdates: true
           replacesArtifacts: true
-          body: ${{ steps.changelog.outputs.changes }}
+          omitBodyDuringUpdate: false
           token: ${{ secrets.GITHUB_TOKEN }}
+          body: |
+            Automated release build (run #${{ github.run_number }}).
+
+            **MMC auto URL:**
+            https://github.com/x64whoami/LGPL-Cleanroom/releases/latest/download/cleanroom-universal.jar
+
+            **MMC pack:**
+            https://github.com/x64whoami/LGPL-Cleanroom/releases/latest/download/cleanroom-mmc.zip
