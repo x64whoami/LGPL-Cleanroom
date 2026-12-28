@@ -1,10 +1,3 @@
-# This workflow uses actions that are not certified by GitHub.
-# They are provided by a third-party and are governed by
-# separate terms of service, privacy policy, and support
-# documentation.
-# This workflow will build a Java project with Gradle and cache/restore any dependencies to improve the workflow execution time
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-java-with-gradle
-
 name: Build and Upload Test Artifact
 
 on:
@@ -13,22 +6,23 @@ on:
       - 'src/**'
       - 'buildSrc/**'
       - 'patches/**'
-      - 'projects/**/build.gradle'
-      - 'projects/kirino'
+      - 'projects/**'
       - 'build.gradle'
       - 'gradle.properties'
+      - 'settings.gradle'
       - 'script/**'
+      - 'mmcpack-template/**'
       - '.github/**'
   workflow_dispatch:
 
-run-name: "${{ github.event_name == 'pull_request' && 'Pull Request Build, DO NOT DOWNLOAD' || format('{0}#{1}: {2}', github.ref_name, github.run_number, github.event.commits[0].message)}}"
+run-name: "${{ format('{0}#{1}: {2}', github.ref_name, github.run_number, github.event.head_commit.message || github.event_name) }}"
 
 permissions:
   contents: write
 
 jobs:
   build:
-    name: Build and Upload Artifact
+    name: Build and Publish Release
     runs-on: ubuntu-latest
 
     steps:
@@ -47,10 +41,6 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Get branch name
-        id: branch-names
-        uses: tj-actions/branch-names@v9
-
       - name: Fix Gradle permission
         run: chmod +x ./gradlew
 
@@ -64,62 +54,44 @@ jobs:
         run: ./gradlew build -Prelease
 
       - name: Get version
-        run: echo "CLEANROOM_VERSION=$(cat version.txt)" >> $GITHUB_ENV
+        run: |
+          VER=$(cat version.txt)
+          echo "CLEANROOM_VERSION=$VER" >> "$GITHUB_ENV"
+          echo "Resolved version: $VER"
 
-      - name: Upload Universal Jar
+      - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
-          path: projects/cleanroom/build/libs/*-universal.jar
+          name: cleanroom-${{ env.CLEANROOM_VERSION }}
+          path: |
+            projects/cleanroom/build/libs/*-universal.jar
+            projects/cleanroom/build/libs/*-installer.jar
+            projects/cleanroom/build/libs/*.zip
           archive: false
 
-      - name: Upload Installer Jar
-        uses: actions/upload-artifact@v7
-        with:
-          path: projects/cleanroom/build/libs/*-installer.jar
-          archive: false
-
-      - name: Upload Unified Jar
-        uses: actions/upload-artifact@v7
-        with:
-          path: projects/unified/build/libs/*.jar
-          archive: false
-          if-no-files-found: ignore
-
-      - name: Upload MMC pack zip
-        uses: actions/upload-artifact@v7
-        with:
-          path: projects/cleanroom/build/libs/*.zip
-          archive: false
-
-      # Publish to GitHub Releases so MMC/Prism can download:
-      # https://github.com/x64whoami/LGPL-Cleanroom/releases/download/<ver>/cleanroom-<ver>-universal.jar
       - name: Prepare release assets
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          VER="${{ env.CLEANROOM_VERSION }}"
+          VER="${CLEANROOM_VERSION}"
 
           UNI=$(ls projects/cleanroom/build/libs/*-universal.jar | head -n1)
+          # Stable names for /releases/latest/download/ (what MMC uses)
+          cp "$UNI" release-assets/cleanroom-universal.jar
+          # Also keep versioned names for humans
           cp "$UNI" "release-assets/cleanroom-${VER}-universal.jar"
 
           if ls projects/cleanroom/build/libs/*-installer.jar 1>/dev/null 2>&1; then
             INST=$(ls projects/cleanroom/build/libs/*-installer.jar | head -n1)
+            cp "$INST" release-assets/cleanroom-installer.jar
             cp "$INST" "release-assets/cleanroom-${VER}-installer.jar"
           fi
 
           if ls projects/cleanroom/build/libs/*.zip 1>/dev/null 2>&1; then
             ZIP=$(ls projects/cleanroom/build/libs/*.zip | head -n1)
+            cp "$ZIP" release-assets/cleanroom-mmc.zip
             cp "$ZIP" "release-assets/cleanroom-${VER}.zip"
           fi
-
-          for f in projects/cleanroom/build/libs/*.jar; do
-            base=$(basename "$f")
-            case "$base" in
-              *userdev*) continue ;;
-              *-universal.jar|*-installer.jar) continue ;;
-              *) cp "$f" "release-assets/$base" ;;
-            esac
-          done
 
           ls -la release-assets
 
@@ -132,10 +104,13 @@ jobs:
           makeLatest: true
           allowUpdates: true
           replacesArtifacts: true
-          omitBodyDuringUpdate: true
+          omitBodyDuringUpdate: false
           token: ${{ secrets.GITHUB_TOKEN }}
           body: |
             Automated build from `${{ github.ref_name }}` (run #${{ github.run_number }}).
 
-            MMC/Prism download URL:
-            https://github.com/x64whoami/LGPL-Cleanroom/releases/download/${{ env.CLEANROOM_VERSION }}/cleanroom-${{ env.CLEANROOM_VERSION }}-universal.jar
+            **MMC / Prism auto URL (always latest):**
+            https://github.com/x64whoami/LGPL-Cleanroom/releases/latest/download/cleanroom-universal.jar
+
+            **MMC pack zip:**
+            https://github.com/x64whoami/LGPL-Cleanroom/releases/latest/download/cleanroom-mmc.zip
